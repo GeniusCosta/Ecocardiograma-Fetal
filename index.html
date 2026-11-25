@@ -1197,14 +1197,63 @@ function patRestore(s){
   huRestore(s.huhta);
   buildDescEditor(); buildFindPicker(); buildConChips(); buildCmtGrid(); renderPreview();
 }
-function patAll(){ try{ return JSON.parse(localStorage.getItem(LS_KEY)||'{}'); }catch(e){ return {}; } }
-function patSave(){
-  const nome=($('pNome').value||'').trim(); if(!nome){ toast('Informe o nome da gestante',true); return; }
-  const all=patAll(); const key=nome.toUpperCase();
-  all[key]={snap:patSnap(), updated:Date.now()};
-  localStorage.setItem(LS_KEY, JSON.stringify(all)); toast('Paciente salvo');
+/* v.banco-73: banco de pacientes no IndexedDB. O localStorage tem ~5 MB DIVIDIDOS com todos os
+   programas publicados em geniuscosta.github.io; quando enchia, o Salvar falhava em silêncio.
+   Na primeira abertura os pacientes antigos são migrados e a chave antiga é apagada. */
+const PAT_DB='encor_ecofetal_pacientes', PAT_STORE='p';
+let _patDb=null, _patMig=null;
+function patDb(){
+  return _patDb || (_patDb=new Promise((res,rej)=>{
+    const r=indexedDB.open(PAT_DB,1);
+    r.onupgradeneeded=()=>r.result.createObjectStore(PAT_STORE);
+    r.onsuccess=()=>res(r.result);
+    r.onerror=()=>{ _patDb=null; rej(r.error); };
+  }));
 }
-function patDelete(key){ const all=patAll(); delete all[key]; localStorage.setItem(LS_KEY, JSON.stringify(all)); renderBancoList(); }
+function patMigrate(){
+  return _patMig || (_patMig=(async()=>{
+    let old=null; try{ old=JSON.parse(localStorage.getItem(LS_KEY)||'null'); }catch(e){ old=null; }
+    if(!old || typeof old!=='object') return;
+    const db=await patDb();
+    await new Promise((res,rej)=>{
+      const tx=db.transaction(PAT_STORE,'readwrite'), st=tx.objectStore(PAT_STORE);
+      Object.entries(old).forEach(([k,v])=>{
+        if(!v||!v.snap) return;
+        const g=st.get(k);
+        g.onsuccess=()=>{ const cur=g.result; if(!cur || (v.updated||0)>(cur.updated||0)) st.put(v,k); };
+      });
+      tx.oncomplete=res; tx.onerror=()=>rej(tx.error); tx.onabort=()=>rej(tx.error);
+    });
+    try{ localStorage.removeItem(LS_KEY); }catch(e){}
+  })().catch(e=>{ _patMig=null; throw e; }));
+}
+async function patAll(){
+  await patMigrate();
+  const db=await patDb();
+  return new Promise((res,rej)=>{
+    const out={}, tx=db.transaction(PAT_STORE,'readonly'), c=tx.objectStore(PAT_STORE).openCursor();
+    c.onsuccess=()=>{ const cur=c.result; if(cur){ out[cur.key]=cur.value; cur.continue(); } };
+    tx.oncomplete=()=>res(out); tx.onerror=()=>rej(tx.error);
+  });
+}
+async function patWrite(fn){
+  await patMigrate();
+  const db=await patDb();
+  return new Promise((res,rej)=>{
+    const tx=db.transaction(PAT_STORE,'readwrite'); fn(tx.objectStore(PAT_STORE));
+    tx.oncomplete=res; tx.onerror=()=>rej(tx.error); tx.onabort=()=>rej(tx.error);
+  });
+}
+const patErr=(acao,e)=>{ console.error('[Banco]',acao,e); toast('Não foi possível '+acao+': '+((e&&(e.message||e.name))||e)+' — exporte um backup (Banco ▸ Exportar).',true); };
+async function patSave(){
+  const nome=($('pNome').value||'').trim(); if(!nome){ toast('Informe o nome da gestante',true); return; }
+  try{
+    const key=nome.toUpperCase(), rec={snap:patSnap(), updated:Date.now()};
+    await patWrite(st=>st.put(rec,key));
+    toast('Paciente salvo');
+  }catch(e){ patErr('salvar a paciente',e); }
+}
+async function patDelete(key){ try{ await patWrite(st=>st.delete(key)); }catch(e){ patErr('excluir',e); } renderBancoList(); }
 $('btnSalvar').onclick=patSave;
 
 /* ===================== BANCO (modal) ===================== */
@@ -1212,8 +1261,9 @@ function openBanco(){ $('modalBanco').style.display='flex'; $('bancoSearch').val
 function closeBanco(){ $('modalBanco').style.display='none'; }
 $('btnBanco').onclick=openBanco; $('bancoX').onclick=closeBanco; $('bancoBg').onclick=closeBanco;
 $('bancoSearch').oninput=renderBancoList;
-function renderBancoList(){
-  const all=patAll(); const q=($('bancoSearch').value||'').toUpperCase();
+async function renderBancoList(){
+  let all={}; try{ all=await patAll(); }catch(e){ patErr('ler o banco',e); }
+  const q=($('bancoSearch').value||'').toUpperCase();
   const keys=Object.keys(all).filter(k=>k.includes(q)).sort((a,b)=>(all[b].updated||0)-(all[a].updated||0));
   const list=$('bancoList'); list.innerHTML='';
   if(!keys.length){ list.innerHTML='<div class="modal-foot">Nenhum paciente salvo.</div>'; }
@@ -1228,12 +1278,19 @@ function renderBancoList(){
   });
   $('bancoFoot').textContent=keys.length+' paciente(s)';
 }
-$('bancoExport').onclick=()=>{
-  const blob=new Blob([JSON.stringify(patAll(),null,2)],{type:'application/json'});
+$('bancoExport').onclick=async()=>{
+  let all; try{ all=await patAll(); }catch(e){ patErr('exportar',e); return; }
+  const blob=new Blob([JSON.stringify(all,null,2)],{type:'application/json'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='banco_ecofetal.json'; a.click();
 };
 $('bancoImport').onclick=()=>$('bancoImportFile').click();
-$('bancoImportFile').onchange=e=>{ const f=e.target.files[0]; if(!f)return; const r=new FileReader(); r.onload=()=>{ try{ const imp=JSON.parse(r.result); const all=patAll(); Object.assign(all,imp); localStorage.setItem(LS_KEY,JSON.stringify(all)); renderBancoList(); toast('Banco importado'); }catch(err){ toast('Arquivo inválido',true); } }; r.readAsText(f); };
+$('bancoImportFile').onchange=e=>{ const f=e.target.files[0]; if(!f)return; const r=new FileReader(); r.onload=async()=>{
+  let imp; try{ imp=JSON.parse(r.result); }catch(err){ toast('Arquivo inválido',true); return; }
+  try{ await patWrite(st=>{ Object.entries(imp).forEach(([k,v])=>{ if(v&&v.snap) st.put(v,k); }); }); renderBancoList(); toast('Banco importado'); }
+  catch(err){ patErr('importar',err); }
+}; r.readAsText(f); e.target.value=''; };
+// migra as pacientes antigas já na abertura (libera o localStorage para os outros programas)
+patMigrate().catch(e=>console.error('[Banco] migração',e));
 
 /* ===================== COPIAR CONCLUSÃO ===================== */
 $('btnCopy').onclick=()=>{
