@@ -322,7 +322,7 @@
   <button id="btnSalvar">Salvar</button>
   <button id="btnPDF">PDF</button>
   <button id="btnPrint">Imprimir</button>
-  <button id="btnCopy">📋 Copiar conclusão</button>
+  <button id="btnCopy" title="Copiar o resultado (exame, data, conclusão, IG e FC fetal) para colar no prontuário">📋 Copiar resultado</button>
   <button id="btnZoomOut">−</button>
   <button id="btnZoomIn">+</button>
   <button id="btnNovo">Novo</button>
@@ -1293,9 +1293,24 @@ $('bancoImportFile').onchange=e=>{ const f=e.target.files[0]; if(!f)return; cons
 patMigrate().catch(e=>console.error('[Banco] migração',e));
 
 /* ===================== COPIAR CONCLUSÃO ===================== */
+// v.copia: formato para o prontuário do consultório —
+//   linha 1: "Ecocardiograma fetal (dd/mm/aaaa): <conclusão>"
+//   linha 2: IG e FC fetal (só os preenchidos); comentários, se houver, depois
 $('btnCopy').onclick=()=>{
-  const txt=conLines().join('\n')+(activeComments().length?('\n\n'+activeComments().map(c=>'Comentários: '+c).join('\n')):'');
-  navigator.clipboard.writeText(txt).then(()=>toast('Conclusão copiada'),()=>toast('Não foi possível copiar',true));
+  const concl=conLines().join(' ').replace(/\s+/g,' ').trim();
+  if(!concl){ toast('Conclusão vazia — nada para copiar',true); return; }
+  const d=$('pData').value||'';
+  const dataBR=/^\d{4}-\d{2}-\d{2}$/.test(d)?d.split('-').reverse().join('/'):'';
+  const sem=$('pIgSem').value.trim(), dias=$('pIgDias').value.trim(), fc=$('fFC').value.trim();
+  const ig = sem!=='' ? 'IG '+sem+'s'+(dias!==''?dias+'d':'') : '';
+  const linha2=[ig, fc!==''?'FC fetal '+fc+' bpm':''].filter(Boolean).join(' | ');
+  // o comentário padrão ("Importante lembrar que o coração fetal…") não vai para o prontuário
+  const padrao=((commentsState.cm_padrao&&commentsState.cm_padrao.t)||'').trim();
+  const coms=activeComments().filter(c=>c!==padrao);
+  const txt='Ecocardiograma fetal'+(dataBR?' ('+dataBR+')':'')+': '+concl
+    +(linha2?'\n'+linha2:'')
+    +(coms.length?('\n'+coms.map(c=>'Comentários: '+c).join('\n')):'');
+  navigator.clipboard.writeText(txt).then(()=>toast('Resultado copiado'),()=>toast('Não foi possível copiar',true));
 };
 
 /* ===================== IMPRESSÃO / PDF ===================== */
