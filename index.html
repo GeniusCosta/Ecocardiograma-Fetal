@@ -1301,12 +1301,12 @@ $('bancoImportFile').onchange=e=>{ const f=e.target.files[0]; if(!f)return; cons
 patMigrate().catch(e=>console.error('[Banco] migração',e));
 
 /* ===================== COPIAR CONCLUSÃO ===================== */
-// v.copia: formato para o prontuário do consultório —
-//   linha 1: "Ecocardiograma fetal (dd/mm/aaaa): <conclusão>"
-//   linha 2: IG e FC fetal (só os preenchidos); comentários, se houver, depois
+// v.copia: formato para o prontuário (mesmo padrão dos laudos de eco):
+//   ECOCARDIOGRAMA FETAL (dd/mm/aaaa):  ⏎ (linha em branco) ⏎ um resultado por linha (+ comentários)
+//   ⏎ (linha em branco) ⏎ IG e FC fetal (só os preenchidos)
 $('btnCopy').onclick=()=>{
-  const concl=conLines().join(' ').replace(/\s+/g,' ').trim();
-  if(!concl){ toast('Conclusão vazia — nada para copiar',true); return; }
+  const linhas=conLines().flatMap(l=>String(l).split('\n')).map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
+  if(!linhas.length){ toast('Conclusão vazia — nada para copiar',true); return; }
   const d=$('pData').value||'';
   const dataBR=/^\d{4}-\d{2}-\d{2}$/.test(d)?d.split('-').reverse().join('/'):'';
   const sem=$('pIgSem').value.trim(), dias=$('pIgDias').value.trim(), fc=$('fFC').value.trim();
@@ -1315,9 +1315,9 @@ $('btnCopy').onclick=()=>{
   // o comentário padrão ("Importante lembrar que o coração fetal…") não vai para o prontuário
   const padrao=((commentsState.cm_padrao&&commentsState.cm_padrao.t)||'').trim();
   const coms=activeComments().filter(c=>c!==padrao);
-  const txt='Ecocardiograma fetal'+(dataBR?' ('+dataBR+')':'')+': '+concl
-    +(linha2?'\n'+linha2:'')
-    +(coms.length?('\n'+coms.map(c=>'Comentários: '+c).join('\n')):'');
+  const txt='ECOCARDIOGRAMA FETAL'+(dataBR?' ('+dataBR+')':'')+':\n\n'
+    +linhas.concat(coms.map(c=>'Comentários: '+c)).join('\n')
+    +(linha2?'\n\n'+linha2:'');
   navigator.clipboard.writeText(txt).then(()=>toast('Resultado copiado'),()=>toast('Não foi possível copiar',true));
 };
 
